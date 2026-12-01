@@ -3,13 +3,21 @@
 // Primary backend: capsuleers.app (see capsuleers-api.mjs) — its own killmail
 // archive for pilot intel, killmail search and battles, and lifetime totals served
 // by the site. Names resolve through ESI, with the site's name suggestions for
-// tickers and partial names. The only eve-kill calls left are the analytics tools
-// in mcp.mjs / mcp-intel.mjs (no site equivalent yet). Requires internet.
+// tickers and partial names. The only eve-kill calls left are the battles fallback
+// and the analytics tools in mcp.mjs / mcp-intel.mjs (no site equivalent yet). Requires internet.
 import { priceByTypeId } from "./prices.mjs";
 import { dossierExtra, characterCard } from "./mcp-intel.mjs";
 import { USER_AGENT as UA } from "./user-agent.mjs";
 import { loadBundledDataset } from "eve-fit-engine/node";
 import * as site from "./capsuleers-api.mjs";
+
+// eve-kill battles: fallback only, for when the site's panels do not answer (no site
+// equivalent beyond the panels; the MCP analytics in mcp.mjs are the other eve-kill call).
+async function ekBattles(type, id, limit) {
+  const r = await fetch(`https://eve-kill.com/api/battles/${type}/${id}?limit=${limit}`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw new Error(`eve-kill HTTP ${r.status}`);
+  return r.json();
+}
 
 function isk(n) {
   n = typeof n === "number" ? n : 0;
@@ -179,10 +187,14 @@ function fmtCharacter(name, stats, intel) {
 async function recentBattles(type, id, limit = 4) {
   if (type === "character") return "";
   // Site archive first: battles re-derived from its own killmails (same grouping
-  // rule as its battle reports).
+  // rule as its battle reports). eve-kill only if the site does not answer.
   const p = await site.entityPanels(type, id, ["battles"]);
-  const b = p?.battles?.battles;
-  if (!Array.isArray(b) || !b.length) return "";
+  let b = p?.battles?.battles;
+  if (!Array.isArray(b)) {
+    const d = await ekBattles(type, id, limit);
+    b = Array.isArray(d) ? d : (d.battles || d.data || d.items || []);
+  }
+  if (!b.length) return "";
   const lines = b.slice(0, limit).map((x) =>
     `  • ${x.system_name} (${x.region_name}) — ${shortDate(x.start_time)}, ${x.duration_minutes}min, ${x.kill_count} kill, ${isk(x.total_isk_destroyed)} ISK`);
   return `Ultime battaglie:\n${lines.join("\n")}`;
