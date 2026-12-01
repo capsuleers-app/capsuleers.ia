@@ -1,24 +1,15 @@
 // Live intel on characters, corporations and alliances.
 //
 // Primary backend: capsuleers.app (see capsuleers-api.mjs) — its own killmail
-// archive for pilot intel, killmail search and battles, and eve-kill's lifetime
-// totals behind the site's cache. Names resolve through ESI. eve-kill.com is kept
-// ONLY as the fallback when the site does not answer, and for ticker / partial-name
-// search that ESI cannot do. Requires internet (real-time data).
+// archive for pilot intel, killmail search and battles, and lifetime totals served
+// by the site. Names resolve through ESI, with the site's name suggestions for
+// tickers and partial names. The only eve-kill calls left are the analytics tools
+// in mcp.mjs / mcp-intel.mjs (no site equivalent yet). Requires internet.
 import { priceByTypeId } from "./prices.mjs";
 import { dossierExtra, characterCard } from "./mcp-intel.mjs";
 import { USER_AGENT as UA } from "./user-agent.mjs";
 import { loadBundledDataset } from "eve-fit-engine/node";
 import * as site from "./capsuleers-api.mjs";
-
-const BASE = "https://eve-kill.com/api";
-
-// eve-kill REST — fallback only.
-async function get(pathQ) {
-  const r = await fetch(BASE + pathQ, { headers: { "User-Agent": UA } });
-  if (!r.ok) throw new Error(`eve-kill HTTP ${r.status}`);
-  return r.json();
-}
 
 function isk(n) {
   n = typeof n === "number" ? n : 0;
@@ -79,51 +70,18 @@ async function recentKillsSite(type, id, kind, limit) {
 }
 
 // Recent kills (or losses) of an entity → structured data for the cards.
-// `type` is character|corporation|alliance. Site archive first (90 days); eve-kill
-// when the site does not answer or the entity has nothing in the window.
+// `type` is character|corporation|alliance, from the site's killmail search.
 async function recentKills(type, id, kind, limit = 6) {
   const fromSite = await recentKillsSite(type, id, kind, limit);
   if (fromSite && fromSite.kills.length) return fromSite;
-  const ep = { character: "characters", corporation: "corporations", alliance: "alliances" }[type];
-  const list = await get(`/${ep}/${id}/${kind}?limit=${limit}&before=99999999999`);
-  const raw = Array.isArray(list) ? list : (list.killmails || list.data || list.items || []);
-  if (!raw.length) return { kills: [], entities: [] };
-  const slice = raw.slice(0, limit);
-  const ids = [];
-  for (const k of slice) {
-    const v = k.victim || {};
-    ids.push(v.ship_type_id, k.solar_system_id, v.character_id || v.corporation_id);
-  }
-  const names = await resolveNames(ids);
-  const kills = [], entities = [];
-  for (const k of slice) {
-    const v = k.victim || {};
-    const whoId = v.character_id || v.corporation_id;
-    const who = names.get(whoId) || "?";
-    const price = await priceByTypeId(v.ship_type_id);
-    kills.push({
-      kind,
-      killmailId: k.killmail_id,
-      shipId: v.ship_type_id,
-      shipName: names.get(v.ship_type_id) || `nave ${v.ship_type_id}`,
-      victimId: whoId || null,
-      victimName: who,
-      isCharacter: !!v.character_id,
-      systemId: k.solar_system_id,
-      system: names.get(k.solar_system_id) || "?",
-      value: price?.adjusted ?? null,
-      time: k.killmail_time,        // UTC = EVE Time
-    });
-    if (whoId && who !== "?") entities.push({ name: who, type: v.character_id ? "character" : "corporation", id: whoId });
-  }
-  return { kills, entities };
+  return fromSite || { kills: [], entities: [] };
 }
 
 // Name → entities. ESI /universe/ids first: official (L1), exact, case-insensitive,
 // one request, and it returns EVERY category a name matches — which is what the
 // "which one did you mean?" disambiguation needs. eve-kill's fuzzy search is kept
-// as the fallback for what ESI cannot do: tickers ("vigaz") and partial names.
-// Hits keep eve-kill's shape ({ id:"corporation_123", name, ticker }) so callers
+// as the fallback for what ESI cannot do: tickers ("vigaz") and partial names, now
+// answered by the site's /api/killboard/suggest. Hits keep the old shape ({ id:"corporation_123", name, ticker }) so callers
 // (esi.mjs too) are unchanged.
 async function esiIds(names) {
   const uniq = [...new Map(names.map((n) => [n.trim().toLowerCase(), n.trim()])).values()].filter(Boolean);
@@ -143,23 +101,22 @@ async function esiIds(names) {
 
 // A ticker is 1-5 characters with no space. ESI cannot search tickers, and a short
 // word is also often SOMEONE's name ("CONDI" is a pilot AND an alliance ticker): for
-// such queries eve-kill's hits are merged in, so the disambiguation still offers both
-// — as it did when eve-kill was the only search.
+// such queries the site's suggestions are merged in, so the disambiguation still
+// offers both.
 const TICKER_LIKE = /^[^\s]{1,5}$/;
 
 export async function search(name) {
   if (TICKER_LIKE.test(name.trim())) {
-    const [esiHits, ekHits] = await Promise.all([
+    const [esiHits, siteHits] = await Promise.all([
       searchEsi(name).catch(() => []),
-      get(`/search?q=${encodeURIComponent(name)}&limit=5`).then((d) => d.hits || []).catch(() => []),
+      site.suggestEntities(name),
     ]);
     const seen = new Set(esiHits.map((h) => h.id));
-    return [...esiHits, ...ekHits.filter((h) => !seen.has(h.id))];
+    return [...esiHits, ...siteHits.filter((h) => !seen.has(h.id))];
   }
   const hits = await searchEsi(name).catch(() => []);
   if (hits.length) return hits;
-  const d = await get(`/search?q=${encodeURIComponent(name)}&limit=5`);
-  return d.hits || [];
+  return site.suggestEntities(name);
 }
 
 async function searchEsi(name) {
@@ -222,14 +179,10 @@ function fmtCharacter(name, stats, intel) {
 async function recentBattles(type, id, limit = 4) {
   if (type === "character") return "";
   // Site archive first: battles re-derived from its own killmails (same grouping
-  // rule as its battle reports). eve-kill only if the site does not answer.
+  // rule as its battle reports).
   const p = await site.entityPanels(type, id, ["battles"]);
-  let b = p?.battles?.battles;
-  if (!Array.isArray(b)) {
-    const d = await get(`/battles/${type}/${id}?limit=${limit}`);
-    b = Array.isArray(d) ? d : (d.battles || d.data || d.items || []);
-  }
-  if (!b.length) return "";
+  const b = p?.battles?.battles;
+  if (!Array.isArray(b) || !b.length) return "";
   const lines = b.slice(0, limit).map((x) =>
     `  • ${x.system_name} (${x.region_name}) — ${shortDate(x.start_time)}, ${x.duration_minutes}min, ${x.kill_count} kill, ${isk(x.total_isk_destroyed)} ISK`);
   return `Ultime battaglie:\n${lines.join("\n")}`;
@@ -271,20 +224,13 @@ export async function intelForCandidate(cand, opts = {}) {
   return intelForHit({ id: `${cand.type}_${cand.id}`, name: cand.name, ticker: cand.ticker || "" }, opts);
 }
 
-// Pilot stats + intel: the site first (lifetime totals from its eve-kill cache, the
-// 90-day intel from its own archive), eve-kill direct only for what the site did not
-// return. { stats, intel, fromSite } — either half may be null.
+// Pilot stats + intel, both from the site (lifetime totals from its profile, the
+// 90-day intel from its own archive). { stats, intel, fromSite } — either half may be
+// null.
 async function pilotData(id) {
   const [prof, pi] = await Promise.all([site.entityProfile("character", id), site.pilotIntel(id)]);
-  let stats = prof?.stats || null, intel = pi?.intel || null;
-  const fromSite = !!(stats || intel);
-  const [st, it] = await Promise.allSettled([
-    stats ? null : get(`/characters/${id}/stats`),
-    intel || pi ? null : get(`/characters/${id}/intel?days=90`),
-  ]);
-  stats ||= st.status === "fulfilled" ? st.value : null;
-  intel ||= it.status === "fulfilled" ? it.value : null;
-  return { stats, intel, fromSite };
+  const stats = prof?.stats || null, intel = pi?.intel || null;
+  return { stats, intel, fromSite: !!(stats || intel) };
 }
 
 // The rich pilot card (portrait + stats + playstyle bars + ship/wingmate chips),
@@ -336,10 +282,9 @@ async function intelForHit(hit, opts = {}) {
       if (built) { card = built.card; if (built.summary.length > 1) parts.push(`Dossier: ${built.summary}`); }
       else { const extra = await dossierExtra(pid.id, "character").catch(() => ""); if (extra) parts.push(extra); }
     } else {
-      const sep = pid.type === "alliance" ? "alliances" : "corporations";
-      let stats = await site.groupAlltime(pid.type, pid.id);
-      fromSite = !!stats;
-      stats ||= await get(`/${sep}/${pid.id}/stats/alltime`);
+      const stats = await site.groupAlltime(pid.type, pid.id);
+      if (!stats) return null;
+      fromSite = true;
       parts.push(fmtGroup(hit.name, hit.ticker, pid.type, stats));
       for (const tm of (stats.topMembers || []).slice(0, 3)) {
         if (tm.character_id && tm.name) entities.push({ name: tm.name, type: "character", id: tm.character_id });
@@ -398,7 +343,7 @@ async function affiliation(charId) {
 }
 
 // Estimates the danger level (0=unknown · 1=low · 2=medium · 3=high) of a
-// character from eve-kill data, to highlight dangerous pilots.
+// character from the site's data, to highlight dangerous pilots.
 function dangerScore(stats, intel) {
   if (!stats && !intel) return 0;                 // no data → unknown
   let s = 1;                                       // has data → at least low
@@ -411,7 +356,7 @@ function dangerScore(stats, intel) {
   return s;
 }
 
-// Resolves a single character by exact name → ID via eve-kill search.
+// Resolves a single character by exact name → ID (ESI, then the site's suggestions).
 async function charIdByName(name) {
   let hits;
   try { hits = await search(name); } catch { return null; }
@@ -427,13 +372,8 @@ async function charIdByName(name) {
 async function characterRow(name) {
   const idn = await charIdByName(name);
   if (!idn) return { name, id: null, danger: 0, kills: null, losses: null, eff: null, flags: [], found: false };
-  const [st, it, aff] = await Promise.allSettled([
-    get(`/characters/${idn.id}/stats`),
-    get(`/characters/${idn.id}/intel?days=90`),
-    affiliation(idn.id),
-  ]);
-  const stats = st.status === "fulfilled" ? st.value : null;
-  const intel = it.status === "fulfilled" ? it.value : null;
+  const [pd, aff] = await Promise.allSettled([pilotData(idn.id), affiliation(idn.id)]);
+  const { stats = null, intel = null } = pd.status === "fulfilled" ? pd.value : {};
   const { corp = null, alliance = null } = aff.status === "fulfilled" ? aff.value : {};
   const flags = [];
   if (intel?.capital_pilot) flags.push("capital");
@@ -555,7 +495,7 @@ async function localIntelBatch(target, onProgress) {
  * - onProgress(done, total): progress callback
  * Returns { rows, total, resolved, capped, source } with rows sorted alphabetically.
  * Kills/losses are the site archive's last 90 days (`window: 90` on each row); only
- * if the site is unreachable does it fall back to per-pilot eve-kill lifetime stats.
+ * if the site is unreachable does it fall back to per-pilot lifetime stats from the site.
  */
 export async function localIntel(names, { cap = 100, concurrency = 4, onProgress } = {}) {
   const uniq = [...new Map((names || []).map((n) => n.trim()).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()];
@@ -564,7 +504,7 @@ export async function localIntel(names, { cap = 100, concurrency = 4, onProgress
   const capped = total > cap;
 
   let rows = await localIntelBatch(target, onProgress);
-  const source = rows ? "capsuleers" : "eve-kill";
+  const source = "capsuleers";
   if (!rows) {
     const tasks = target.map((n) => () => characterRow(n));
     rows = (await pool(tasks, concurrency, (_r, done) => onProgress?.(done, target.length))).filter(Boolean);

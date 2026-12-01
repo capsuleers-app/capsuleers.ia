@@ -101,6 +101,22 @@ export async function entityPanels(type, id, panels, days = 90) {
   return call(`/api/v1/entities/${q}`, `/api/entity/${q}`);
 }
 
+/** Name / ticker suggestions for characters, corporations and alliances, in the legacy search
+ *  hit shape ({ id:"corporation_123", name, ticker }). Empty array on any failure. */
+export async function suggestEntities(q) {
+  try {
+    const r = await request(`/api/killboard/suggest?kinds=character,corporation,alliance&q=${encodeURIComponent(String(q).slice(0, 60))}`);
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (Array.isArray(d?.suggestions) ? d.suggestions : [])
+      .filter((x) => PLURAL[x.kind] && Number.isInteger(x.id))
+      .map((x) => {
+        const t = /^\[(.*)\]$/.exec(x.hint || "");
+        return { id: `${x.kind}_${x.id}`, name: String(x.name || ""), ...(x.kind === "character" ? {} : { ticker: t ? t[1] : "" }) };
+      });
+  } catch { return []; }
+}
+
 /** Public page of an entity on the site (English route). */
 export function siteEntityUrl(type, id) {
   return `${SITE_BASE}/${type}/${id}`;
