@@ -1,8 +1,5 @@
-// Live check of the intel backend switch (capsuleers.app first, eve-kill fallback).
-// Network required. Run twice: normally, and with the site unreachable:
+// Live check of the intel backend (capsuleers.app, read-only; network required):
 //   node tools/verify-intel-backend.mjs
-//   CAPSULEERS_SITE=http://127.0.0.1:9 node tools/verify-intel-backend.mjs --fallback
-const FALLBACK = process.argv.includes("--fallback");
 const { localIntel, intelFor, characterDetail } = await import("../src/intel.mjs");
 const { apiFamily } = await import("../src/capsuleers-api.mjs");
 
@@ -24,19 +21,17 @@ const t0 = Date.now();
 const res = await localIntel(names, { cap: 100 });
 const ms = Date.now() - t0;
 const found = res.rows.filter((r) => r.found);
-ok(res.source === (FALLBACK ? "eve-kill" : "capsuleers"), `Local: sorgente ${res.source} (${ms} ms, ${names.length} nomi)`);
+ok(res.source === "capsuleers", `Local: sorgente ${res.source} (${ms} ms, ${names.length} nomi)`);
 ok(res.total === names.length - 1, `Local: il duplicato per maiuscole conta una volta (${res.total})`);
 ok(found.length >= names.length - 3, `Local: ${found.length} piloti risolti`);
 ok(res.rows.some((r) => r.name === "Nessuno Con Questo Nome Xq" && !r.found), "Local: il nome inesistente resta non trovato");
 ok(found.some((r) => r.corpTicker), "Local: ticker di corporazione presenti");
-if (!FALLBACK) {
-  ok(found.every((r) => r.window === 90 && r.eff == null), "Local: numeri a 90 giorni, nessuna efficienza ISK spacciata");
-  ok(found.some((r) => r.kills > 0) && found.some((r) => r.flags.length), "Local: kill e flag dall'intel del sito");
-}
+ok(found.every((r) => r.window === 90 && r.eff == null), "Local: numeri a 90 giorni, nessuna efficienza ISK spacciata");
+ok(found.some((r) => r.kills > 0) && found.some((r) => r.flags.length), "Local: kill e flag dall'intel del sito");
 
 const p = await intelFor("TremalJack", { kills: true, losses: true });
 ok(p && p.card?.kind === "pilot", "chi è pilota: scheda pilota costruita");
-ok(p && /capsuleers\.app/.test(p.source?.url || "") === !FALLBACK, `chi è pilota: fonte ${p?.source?.url}`);
+ok(p && /capsuleers\.app/.test(p.source?.url || ""), `chi è pilota: fonte ${p?.source?.url}`);
 ok(p && p.card.stats.kills > 1000, `chi è pilota: totali di sempre (${p?.card?.stats?.kills} kill)`);
 ok(p && p.kills.length > 0 && p.kills.every((k) => k.shipName && k.system), `chi è pilota: ${p?.kills?.length} schede kill/perdite con nave e sistema`);
 
@@ -44,11 +39,30 @@ const a = await intelFor("Goonswarm Federation", { battles: true });
 ok(a && /Alleanza/.test(a.text) && /Top membri/.test(a.text), "chi è alleanza: totali e membri");
 ok(a && /Ultime battaglie/.test(a.text), "chi è alleanza: battaglie");
 
-// "CONDI" is both a pilot's name (ESI finds it) and an alliance ticker (only eve-kill
-// search finds that): both must reach the disambiguation, as before the switch.
+// "CONDI" is both a pilot's name (ESI finds it) and an alliance ticker (only the site's
+// suggestions find that): both must reach the disambiguation, as before the switch.
 const tk = await intelFor("CONDI");
 const kinds = tk?.ambiguous ? tk.candidates.map((c) => c.type) : [];
 ok(kinds.includes("character") && kinds.some((k) => k !== "character"), `ticker ambiguo: CONDI propone ${kinds.join(" + ") || JSON.stringify(tk?.text?.slice(0, 60))}`);
+
+const dj = await intelFor("Pandemic Legion", { losses: true });
+ok(dj && (dj.ambiguous || /Corporazione|Alleanza/.test(dj.text)), "chi è: nome parziale/corporazione risolto dalle suggestion del sito");
+{
+  const { suggestEntities } = await import("../src/capsuleers-api.mjs");
+  const sg = await suggestEntities("Goonswarm");
+  ok(sg.some((h) => /^alliance_\d+$/.test(h.id) && h.name), "suggest: forma {id:'alliance_N', name}");
+}
+// Live killmail stream of the site: same protocol as the old one ({action:"subscribe"}, frames {channel:"killmails", data}).
+{
+  const frame = await new Promise((resolve) => {
+    const ws = new WebSocket("wss://capsuleers.app/api/killboard/live/ws");
+    const t = setTimeout(() => { try { ws.close(); } catch {} resolve(null); }, 60000);
+    ws.onopen = () => ws.send(JSON.stringify({ action: "subscribe", topics: ["all"] }));
+    ws.onmessage = (m) => { try { const f = JSON.parse(m.data); if (f.channel === "killmails") { clearTimeout(t); ws.close(); resolve(f); } } catch {} };
+    ws.onerror = () => { clearTimeout(t); resolve(null); };
+  });
+  ok(frame && frame.data, "WebSocket live del sito: frame killmails ricevuto");
+}
 
 const d = await characterDetail({ name: "TremalJack" });
 ok(d && d.kills > 1000 && d.play && d.partners.length, "dettaglio pilota: totali, stile e compagni");

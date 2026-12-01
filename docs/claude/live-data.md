@@ -11,12 +11,11 @@ Leggi se tocchi i moduli di `desktop/src/` che chiamano servizi esterni (prices,
   apart from 503 "upstream unwell"). This is the only file that knows the routes. **Deploy order does not
   matter**: every v1 response carries `X-Capsuleers-Api`, and a response without it means the site in
   production predates v1 — the call is retried on the legacy route serving the same data and the verdict
-  is remembered (`apiFamily()`). Every call returns `null` on any failure and the caller falls back to
-  eve-kill direct, so a site outage degrades to the old behaviour. Measured: a 62-name Local takes **0.9-1.7 s via the site vs 30 s via eve-kill**
-  (one scan request instead of ~3 per pilot). `node desktop/tools/verify-intel-backend.mjs` checks both
-  paths live (`CAPSULEERS_SITE=http://127.0.0.1:9 … --fallback` for the eve-kill one).
+  is remembered (`apiFamily()`). Every call returns `null` on any failure: no data for that part (intel/kills/battles no longer fall back to eve-kill; only the MCP analytics still call it). Measured: a 62-name Local takes **0.9-1.7 s via the site (30 s on the old per-pilot path)**
+  (one scan request instead of ~3 per pilot). `node desktop/tools/verify-intel-backend.mjs` checks it live
+  (read-only, including the site's live WebSocket).
 - [`intel.mjs`](../../desktop/src/intel.mjs) — pilot/corp/alliance intel. Names → ids via **ESI
-  `/universe/ids`** (L1, exact, every matching category = the disambiguation), with eve-kill search
+  `/universe/ids`** (L1, exact, every matching category = the disambiguation), with the site's `/api/killboard/suggest` (`site.suggestEntities`)
   merged in for ticker-like queries (≤5 chars, no space: "CONDI" is a pilot's name AND an alliance
   ticker, and ESI cannot search tickers) and as the fallback for partial names. Pilot: lifetime totals
   from the site's `profile` (eve-kill behind the site's cache) + 90-day intel from its archive; the pilot
