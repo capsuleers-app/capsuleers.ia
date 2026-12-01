@@ -3,18 +3,19 @@
 // Primary backend: capsuleers.app (see capsuleers-api.mjs) — its own killmail
 // archive for pilot intel, killmail search and battles, and lifetime totals served
 // by the site. Names resolve through ESI, with the site's name suggestions for
-// tickers and partial names. The only eve-kill calls left are the battles fallback
-// and the analytics tools in mcp.mjs / mcp-intel.mjs (no site equivalent yet). Requires internet.
+// tickers and partial names. eve-kill.com is kept ONLY as the fallback when the site
+// does not answer (never on an empty result), plus the analytics tools in
+// mcp.mjs / mcp-intel.mjs (no site equivalent yet). Requires internet.
 import { priceByTypeId } from "./prices.mjs";
 import { dossierExtra, characterCard } from "./mcp-intel.mjs";
 import { USER_AGENT as UA } from "./user-agent.mjs";
 import { loadBundledDataset } from "eve-fit-engine/node";
 import * as site from "./capsuleers-api.mjs";
 
-// eve-kill battles: fallback only, for when the site's panels do not answer (no site
-// equivalent beyond the panels; the MCP analytics in mcp.mjs are the other eve-kill call).
-async function ekBattles(type, id, limit) {
-  const r = await fetch(`https://eve-kill.com/api/battles/${type}/${id}?limit=${limit}`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(12000) });
+// eve-kill REST: fallback only, used when the site does not answer (error / timeout / 5xx),
+// never on an empty site result.
+async function get(pathQ) {
+  const r = await fetch("https://eve-kill.com/api" + pathQ, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw new Error(`eve-kill HTTP ${r.status}`);
   return r.json();
 }
@@ -78,11 +79,44 @@ async function recentKillsSite(type, id, kind, limit) {
 }
 
 // Recent kills (or losses) of an entity → structured data for the cards.
-// `type` is character|corporation|alliance, from the site's killmail search.
+// `type` is character|corporation|alliance. Site search first; eve-kill only when the site does not answer.
 async function recentKills(type, id, kind, limit = 6) {
   const fromSite = await recentKillsSite(type, id, kind, limit);
   if (fromSite && fromSite.kills.length) return fromSite;
-  return fromSite || { kills: [], entities: [] };
+  if (fromSite) return fromSite;   // empty is a real answer: no fallback
+  const ep = { character: "characters", corporation: "corporations", alliance: "alliances" }[type];
+  const list = await get(`/${ep}/${id}/${kind}?limit=${limit}&before=99999999999`);
+  const raw = Array.isArray(list) ? list : (list.killmails || list.data || list.items || []);
+  if (!raw.length) return { kills: [], entities: [] };
+  const slice = raw.slice(0, limit);
+  const ids = [];
+  for (const k of slice) {
+    const v = k.victim || {};
+    ids.push(v.ship_type_id, k.solar_system_id, v.character_id || v.corporation_id);
+  }
+  const names = await resolveNames(ids);
+  const kills = [], entities = [];
+  for (const k of slice) {
+    const v = k.victim || {};
+    const whoId = v.character_id || v.corporation_id;
+    const who = names.get(whoId) || "?";
+    const price = await priceByTypeId(v.ship_type_id);
+    kills.push({
+      kind,
+      killmailId: k.killmail_id,
+      shipId: v.ship_type_id,
+      shipName: names.get(v.ship_type_id) || `nave ${v.ship_type_id}`,
+      victimId: whoId || null,
+      victimName: who,
+      isCharacter: !!v.character_id,
+      systemId: k.solar_system_id,
+      system: names.get(k.solar_system_id) || "?",
+      value: price?.adjusted ?? null,
+      time: k.killmail_time,        // UTC = EVE Time
+    });
+    if (whoId && who !== "?") entities.push({ name: who, type: v.character_id ? "character" : "corporation", id: whoId });
+  }
+  return { kills, entities };
 }
 
 // Name → entities. ESI /universe/ids first: official (L1), exact, case-insensitive,
@@ -117,14 +151,17 @@ export async function search(name) {
   if (TICKER_LIKE.test(name.trim())) {
     const [esiHits, siteHits] = await Promise.all([
       searchEsi(name).catch(() => []),
-      site.suggestEntities(name),
+      site.suggestEntities(name).then((h) => h ?? get(`/search?q=${encodeURIComponent(name)}&limit=5`).then((d) => d.hits || []).catch(() => [])),
     ]);
     const seen = new Set(esiHits.map((h) => h.id));
     return [...esiHits, ...siteHits.filter((h) => !seen.has(h.id))];
   }
   const hits = await searchEsi(name).catch(() => []);
   if (hits.length) return hits;
-  return site.suggestEntities(name);
+  const sh = await site.suggestEntities(name);
+  if (sh) return sh;
+  const d = await get(`/search?q=${encodeURIComponent(name)}&limit=5`);
+  return d.hits || [];
 }
 
 async function searchEsi(name) {
@@ -191,7 +228,7 @@ async function recentBattles(type, id, limit = 4) {
   const p = await site.entityPanels(type, id, ["battles"]);
   let b = p?.battles?.battles;
   if (!Array.isArray(b)) {
-    const d = await ekBattles(type, id, limit);
+    const d = await get(`/battles/${type}/${id}?limit=${limit}`);
     b = Array.isArray(d) ? d : (d.battles || d.data || d.items || []);
   }
   if (!b.length) return "";
@@ -241,8 +278,17 @@ export async function intelForCandidate(cand, opts = {}) {
 // null.
 async function pilotData(id) {
   const [prof, pi] = await Promise.all([site.entityProfile("character", id), site.pilotIntel(id)]);
-  const stats = prof?.stats || null, intel = pi?.intel || null;
-  return { stats, intel, fromSite: !!(stats || intel) };
+  let stats = prof?.stats || null, intel = pi?.intel || null;
+  const fromSite = !!(stats || intel);
+  // eve-kill only for the half the site did not answer (null = failure; an answered
+  // "no intel" is an object with intel null).
+  const [st, it] = await Promise.allSettled([
+    prof ? null : get(`/characters/${id}/stats`),
+    pi ? null : get(`/characters/${id}/intel?days=90`),
+  ]);
+  stats ||= st.status === "fulfilled" ? st.value : null;
+  intel ||= it.status === "fulfilled" ? it.value : null;
+  return { stats, intel, fromSite };
 }
 
 // The rich pilot card (portrait + stats + playstyle bars + ship/wingmate chips),
@@ -294,9 +340,9 @@ async function intelForHit(hit, opts = {}) {
       if (built) { card = built.card; if (built.summary.length > 1) parts.push(`Dossier: ${built.summary}`); }
       else { const extra = await dossierExtra(pid.id, "character").catch(() => ""); if (extra) parts.push(extra); }
     } else {
-      const stats = await site.groupAlltime(pid.type, pid.id);
-      if (!stats) return null;
-      fromSite = true;
+      let stats = await site.groupAlltime(pid.type, pid.id);
+      fromSite = !!stats;
+      stats ||= await get(`/${pid.type === "alliance" ? "alliances" : "corporations"}/${pid.id}/stats/alltime`);
       parts.push(fmtGroup(hit.name, hit.ticker, pid.type, stats));
       for (const tm of (stats.topMembers || []).slice(0, 3)) {
         if (tm.character_id && tm.name) entities.push({ name: tm.name, type: "character", id: tm.character_id });
