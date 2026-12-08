@@ -48,6 +48,33 @@
     play: { solo: 12, small: 61, fleet: 27 }, capital_pilot: true, is_logi: false, fc: "likely",
     partners: [{ id: ROWS[1].id, name: "Tessk Vorn", count: 58 }, { id: ROWS[2].id, name: "Aelwyn Dray", count: 41 }, { id: ROWS[3].id, name: "Dax Quillon", count: 27 }],
     ships: [ship(23757, "Archon", 14), ship(11987, "Guardian", 9), ship(29984, "Tengu", 7), ship(22456, "Sabre", 5)],
+    w90: { kills: 214, losses: 31 }, gangPct: 88, avgGang: 24, cynoDeaths: 1, awox: 0, baitCount: 0,
+    groups: [{ id: CORP.HLS.id, name: CORP.HLS.name, count: 88, kind: "corporation" }, { id: ALL.EMBR.id, name: ALL.EMBR.name, count: 21, kind: "alliance" }],
+    targets: [{ id: ALL.VGL.id, name: ALL.VGL.name, count: 62, kind: "alliance" }, { id: CORP.RVN.id, name: CORP.RVN.name, count: 11, kind: "corporation" }],
+    shipsLost: [ship(23757, "Archon", 3), ship(11987, "Guardian", 2), ship(29984, "Tengu", 1)],
+  };
+  // A pilot with no kill in 90 days (Yuun Sekai) shows the quiet variant.
+  const detail = (who) => {
+    if (who && who.id === ROWS[11].id) return { ...DETAIL, id: who.id, name: who.name, kills: 120, losses: 64, eff: 48, dominant: "", play: { solo: 0, small: 0, fleet: 0 },
+      capital_pilot: false, fc: "", partners: [], ships: [], groups: [], targets: [],
+      w90: { kills: 0, losses: 13 }, gangPct: 0, avgGang: 0, cynoDeaths: 0, awox: 0, baitCount: 2, shipsLost: DETAIL.shipsLost };
+    return DETAIL;
+  };
+  // Kills and losses feed: 30 invented killmails, 25 per page (a short second page ends the list).
+  const NOW = Date.now();
+  const FEED = Array.from({ length: 30 }, (_, i) => {
+    const sh = [[23757, "Archon"], [11987, "Guardian"], [29984, "Tengu"], [22456, "Sabre"]][i % 4], loss = i % 3 === 0;
+    return {
+      id: 900000 + i, time: new Date(NOW - (i * 9 + 2) * 86400_000).toISOString(), loss, shipId: sh[0], ship: sh[1],
+      system: ["PB-0C1", "Y-MPWL", "Jita", "9-VO0Q"][i % 4], region: ["Fountain", "Fountain", "The Forge", "Fountain"][i % 4], sec: [-0.3, -0.2, 0.9, -0.4][i % 4],
+      value: 12_000_000 + i * 17_300_000, who: loss ? (i % 2 ? "Tessk Vorn" : "Dax Quillon") : "Sable Marrow",
+    };
+  });
+  const feed = async ({ page = 1, side } = {}) => {
+    await sleep(350);
+    const all = FEED.filter((r) => !side || (side === "victim") === r.loss);
+    const rows = all.slice((page - 1) * 25, page * 25);
+    return { rows, last: rows.length < 25 };
   };
 
   const EFT = [
@@ -133,7 +160,8 @@
       toggle: async () => { watching = !watching; return watching; },
       state: async () => watching,
       scan: () => {}, confirm: () => {},
-      detail: async () => DETAIL,
+      detail: async (who) => detail(who),
+      feed,
       share: async () => fakeUrl("a1b2c3"),
       shareDScan: async () => fakeUrl("d4e5f6"),
       history: { list: async () => HISTORY, clear: async () => ({}) },

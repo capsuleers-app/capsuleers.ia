@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { configurePaths, init, ask, resetConversation, shutdown, listModels, setModel, vramState, totalVramGB, deleteModelFile, assetPaths } from "./engine.mjs";
-import { localIntel, characterDetail, sharePilotIntel, analyzeDScan, shareDScan } from "./intel.mjs";
+import { localIntel, characterDetail, pilotFeed, sharePilotIntel, analyzeDScan, shareDScan } from "./intel.mjs";
 import { listEntries as listShareHistory, addEntry as addShareHistory, clearEntries as clearShareHistory } from "./intel-history.mjs";
 import { startWatch, stopWatch, isEnabled, scanNow } from "./clipboard-watch.mjs";
 import { statSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -661,6 +661,11 @@ ipcMain.on("local:confirm", () => { if (pendingLocal) runScan(pendingLocal); });
 // Intel detail for a single pilot (popup on clicking the row).
 ipcMain.handle("local:detail", async (_e, who) => {
   try { return await characterDetail(who || {}); } catch (e) { return { error: e.message }; }
+});
+
+// Kills and losses of one pilot, one page at a time (only the dossier asks for it).
+ipcMain.handle("local:feed", async (_e, q) => {
+  try { return (await pilotFeed(q || {})) || { error: "feed" }; } catch (e) { return { error: e.message }; }
 });
 
 // Share the last resolved Local intel: POST the resolved character IDs to

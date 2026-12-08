@@ -1,6 +1,6 @@
 // Live check of the intel backend (capsuleers.app, read-only; network required):
 //   node tools/verify-intel-backend.mjs
-const { localIntel, intelFor, characterDetail } = await import("../src/intel.mjs");
+const { localIntel, intelFor, characterDetail, pilotFeed } = await import("../src/intel.mjs");
 const { apiFamily } = await import("../src/capsuleers-api.mjs");
 
 let fail = 0;
@@ -66,6 +66,10 @@ ok(dj && (dj.ambiguous || /Corporazione|Alleanza/.test(dj.text)), "chi è: nome 
 
 const d = await characterDetail({ name: "TremalJack" });
 ok(d && d.kills > 1000 && d.play && d.partners.length, "dettaglio pilota: totali, stile e compagni");
+ok(d.w90 && d.w90.kills > 0 && d.groups.length && d.targets.length && d.shipsLost.length && d.gangPct != null, "dettaglio pilota: 90 giorni, gruppi, bersagli, navi perse");
+const f1 = await pilotFeed({ id: d.id, page: 1 }), f2 = await pilotFeed({ id: d.id, page: 2, side: "victim" });
+ok(f1 && f1.rows.length === 25 && !f1.last && f1.rows.every((r) => r.id && r.ship), "feed: prima pagina piena, righe normalizzate");
+ok(f2 && f2.rows.length && f2.rows.every((r) => r.loss), "feed: side=victim con page restituisce solo perdite");
 
 // Which API family answered: "v1" once the site ships /api/v1, "legacy" before
 // (detected from the missing X-Capsuleers-Api header), "unknown" if the site was down.

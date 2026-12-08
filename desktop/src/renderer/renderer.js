@@ -87,11 +87,20 @@ const I18N = {
         dsS3H: "Leggi qui", dsS3T: "Con l'ascolto attivo la composizione compare da sola, offline.",
         dossier: "Dossier pilota", closeDossier: "Chiudi dossier", riskWord: "Rischio",
         loadingIntelOf: (name) => `Carico l'intel di ${name}…`, noData: "Nessun dato",
-        statKills: "Kill", statLoss: "Perdite", statWindow: "Finestra", statEff: "Efficienza",
+        statKills: "Kill", statLoss: "Perdite", statEff: "Efficienza", lifetime: "Di sempre",
+        tabIntel: "Intel 90 giorni", tabFeed: "Kill e perdite",
+        w90Kills: "kill", w90Losses: "perdite", w90Tail: "negli ultimi 90 giorni",
+        quietTitle: "Nessuna kill negli ultimi 90 giorni", quietBody: "Stile di volo, compagni e navi usate compaiono quando il pilota partecipa a una kill. Lo storico completo è nella scheda Kill e perdite.",
+        noIntelBody: "Il sito non ha intel su questo pilota. Lo storico completo è nella scheda Kill e perdite.",
+        mxGang: "In gang", mxAvg: "Gang media", mxCyno: "Morti in cyno", mxAwox: "Awox", mxBait: "Bait sospetti",
+        groupsFlown: "Gruppi con cui vola", targetsPref: "Bersagli preferiti", shipsUsed: "Navi usate", shipsLost: "Navi perse",
+        chipAll: "Tutte", chipKills: "Kill", chipLosses: "Perdite", fKill: "Kill", fLoss: "Persa",
+        victimOf: "vittima", finalBlow: "colpo finale", loadMore: "Carica altre", retry: "Riprova",
+        feedLoading: "Carico kill e perdite…", feedEmpty: "Nessuna killmail trovata.", feedError: "Impossibile caricare le killmail.", feedSource: "di sempre · eve-kills",
         playStyle: "Stile di volo", psSolo: "Solo", psSmall: "Piccola gang", psFleet: "Flotta",
         fliesWith: "Vola spesso con", recentShips: "Ultime navi usate",
         lblOverview: "Profilo", titleOverview: "Profilo del personaggio su capsuleers.app",
-        lblPvp: "Dati PvP", titlePvp: "Dati PvP e killboard su eve-kill.com",
+        lblKb: "Killboard", titleKb: "Killboard del pilota su kb.capsuleers.app",
         appPre: "App", aboutTitle: "<span>Informazioni</span>", 
         aboutVersion: "Versione", aboutPowered: "powered by",
         aboutCredit: 'Creato da <a href="https://capsuleers.app/it/character/789877270" target="_blank" rel="noopener">TremalJack</a> con il supporto della community di EVE Online.',
@@ -310,11 +319,20 @@ const I18N = {
         dsS3H: "Read it here", dsS3T: "With the watch on, the breakdown appears by itself, offline.",
         dossier: "Pilot dossier", closeDossier: "Close dossier", riskWord: "Risk",
         loadingIntelOf: (name) => `Loading intel for ${name}…`, noData: "No data",
-        statKills: "Kills", statLoss: "Losses", statWindow: "Window", statEff: "Efficiency",
+        statKills: "Kills", statLoss: "Losses", statEff: "Efficiency", lifetime: "All time",
+        tabIntel: "Intel 90 days", tabFeed: "Kills and losses",
+        w90Kills: "kills", w90Losses: "losses", w90Tail: "in the last 90 days",
+        quietTitle: "No kills in the last 90 days", quietBody: "Flight style, partners and ships used show up once the pilot takes part in a kill. The full history is in the Kills and losses tab.",
+        noIntelBody: "The site has no intel on this pilot. The full history is in the Kills and losses tab.",
+        mxGang: "In gang", mxAvg: "Avg gang", mxCyno: "Cyno deaths", mxAwox: "Awox", mxBait: "Suspected bait",
+        groupsFlown: "Flies with groups", targetsPref: "Favourite targets", shipsUsed: "Ships used", shipsLost: "Ships lost",
+        chipAll: "All", chipKills: "Kills", chipLosses: "Losses", fKill: "Kill", fLoss: "Lost",
+        victimOf: "victim", finalBlow: "final blow", loadMore: "Load more", retry: "Retry",
+        feedLoading: "Loading kills and losses…", feedEmpty: "No killmails found.", feedError: "Could not load the killmails.", feedSource: "all time · eve-kills",
         playStyle: "Flight style", psSolo: "Solo", psSmall: "Small gang", psFleet: "Fleet",
         fliesWith: "Often flies with", recentShips: "Recently used ships",
         lblOverview: "Profile", titleOverview: "Character profile on capsuleers.app",
-        lblPvp: "PvP data", titlePvp: "PvP data and killboard on eve-kill.com",
+        lblKb: "Killboard", titleKb: "Pilot killboard on kb.capsuleers.app",
         appPre: "App", aboutTitle: "<span>About</span>", 
         aboutVersion: "Version", aboutPowered: "powered by",
         aboutCredit: 'Created by <a href="https://capsuleers.app/en/character/789877270" target="_blank" rel="noopener">TremalJack</a> with the support of the EVE Online community.',
@@ -1556,27 +1574,47 @@ capsuleers.local.onDScanResult((res) => {
 // ── Pilot dossier (right-side drawer over the active view) ──────────────
 const pilotOv = $("pilot");
 const pilotCard = $("pilot-card");
-function closePilot() { pilotOv.classList.remove("open"); }
+// Bumped on every open and close: a late reply for a previous pilot (a drill-down
+// or a close while loading) must never paint over the current dossier.
+let pilotSeq = 0;
+const KB = "https://kb.capsuleers.app/" + (SYS_LANG === "it" ? "it/" : "");
+const LOC = SYS_LANG === "it" ? "it-IT" : "en-GB";
+const fmtN = (v) => num(v).toLocaleString(LOC);
+// ISK abbreviated: 199.5 M, 1.2 B.
+const fmtIskShort = (v) => {
+  if (v == null) return "";
+  const n = num(v), a = Math.abs(n);
+  const f = (x, u) => `${x.toLocaleString(LOC, { maximumFractionDigits: 1 })} ${u}`;
+  return a >= 1e9 ? f(n / 1e9, "B") : a >= 1e6 ? f(n / 1e6, "M") : a >= 1e3 ? f(n / 1e3, "K") : f(n, "");
+};
+const fmtDay = (iso) => {
+  const t = new Date(iso); if (isNaN(t)) return "";
+  const o = { day: "numeric", month: "short" };
+  if (t.getFullYear() !== new Date().getFullYear()) o.year = "numeric";
+  return t.toLocaleDateString(LOC, o);
+};
+function closePilot() { pilotSeq++; pilotOv.classList.remove("open"); }
 pilotOv.addEventListener("click", (e) => { if (e.target === pilotOv) closePilot(); });
 const closeBtn = () => `<button class="ib" type="button" data-close aria-label="${esc(L.closeDossier)}" title="${esc(L.closeDossier)}" style="align-self:flex-start;">${ic("x", 14)}</button>`;
 async function openPilot(who) {
+  const seq = ++pilotSeq;
   pilotOv.classList.add("open");
   pilotCard.innerHTML = `<div class="dr-h"><div class="dr-id"><span class="lab">${esc(L.dossier)}</span><h2>${esc(who.name || "")}</h2></div>${closeBtn()}</div>` +
     `<div class="dr-msg">${esc(L.loadingIntelOf(who.name || ""))}</div>`;
   pilotCard.querySelector("[data-close]").addEventListener("click", closePilot);
   let d;
   try { d = await capsuleers.local.detail(who); } catch (e) { d = { error: e.message }; }
-  if (!pilotOv.classList.contains("open")) return;   // closed while loading
+  if (seq !== pilotSeq) return;   // closed, or another pilot opened, while loading
   if (!d || d.error) {
     pilotCard.innerHTML = `<div class="dr-h"><div class="dr-id"><span class="lab">${esc(L.dossier)}</span><h2>${esc(who.name || "")}</h2></div>${closeBtn()}</div>` +
       `<div class="dr-msg">⚠ ${esc(d?.error || L.noData)}</div>`;
     pilotCard.querySelector("[data-close]").addEventListener("click", closePilot);
     return;
   }
-  renderPilot(d, who);
+  renderPilot(d, who, seq);
 }
 
-function renderPilot(d, who) {
+function renderPilot(d, who, seq) {
   const p = d.play || {}; const tot = Math.max(1, num(p.solo) + num(p.small) + num(p.fleet));
   const pct = (v) => Math.round((num(v) / tot) * 100);
   const dg = who && who.danger != null ? Math.min(3, Math.max(0, num(who.danger))) : (d.danger != null ? Math.min(3, Math.max(0, num(d.danger))) : null);
@@ -1594,47 +1632,162 @@ function renderPilot(d, who) {
     ring = `<span class="ring" style="width:76px;height:76px;" role="img" aria-label="${esc(L.statEff)} ${eff}%"><svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="${R}" fill="none" stroke="var(--cap-crit)" stroke-width="7"/><circle cx="38" cy="38" r="${R}" fill="none" stroke="var(--cap-ok)" stroke-width="7" stroke-dasharray="${(C * eff / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 38 38)"/></svg><b class="num">${eff}%</b></span>`;
   }
   const stat = (v, label, color) => `<div class="k"><b class="num"${color ? ` style="color:${color};"` : ""}>${v}</b><span>${esc(label)}</span></div>`;
-  const stats = `<div class="dr-k">${ring}<div class="big" style="gap:26px;">` +
-    stat(d.kills != null ? num(d.kills) : "?", L.statKills, "var(--cap-ok)") +
-    stat(d.losses != null ? num(d.losses) : "?", L.statLoss, "var(--cap-crit)") +
-    (who && who.window ? stat(esc(L.windowDays(num(who.window))), L.statWindow) : "") + `</div></div>`;
-  const style = tot > 0 && (p.solo || p.small || p.fleet)
+  const life = `<div class="dr-life">${ring}<div class="big" style="gap:26px;">` +
+    stat(d.kills != null ? fmtN(d.kills) : "?", L.statKills, "var(--cap-ok)") +
+    stat(d.losses != null ? fmtN(d.losses) : "?", L.statLoss, "var(--cap-crit)") +
+    `</div><span class="lab" style="margin-left:auto;align-self:flex-start;">${esc(L.lifetime)}</span></div>`;
+
+  // ── Intel 90 days tab ──
+  const w = d.w90;
+  const hasKills = !!w && num(w.kills) > 0;
+  const w90 = w ? `<div class="w90"><span><b class="num" style="color:var(--cap-ok);">${fmtN(w.kills)}</b> ${esc(L.w90Kills)}</span>` +
+    `<span><b class="num" style="color:var(--cap-crit);">${fmtN(w.losses)}</b> ${esc(L.w90Losses)}</span><span class="mut">${esc(L.w90Tail)}</span></div>` : "";
+  const empty = !w
+    ? `<div class="dr-empty">${ic("radar", 18)}<div><b>${esc(L.noData)}</b><span>${esc(L.noIntelBody)}</span></div></div>`
+    : !hasKills ? `<div class="dr-empty">${ic("radar", 18)}<div><b>${esc(L.quietTitle)}</b><span>${esc(L.quietBody)}</span></div></div>` : "";
+  const style = hasKills && (p.solo || p.small || p.fleet)
     ? `<div><span class="lab">${esc(L.playStyle)}</span><div class="dist" style="margin-top:9px;">` +
       `<i style="flex:${num(p.solo)};background:var(--cap-c3);"></i><i style="flex:${num(p.small)};background:var(--cap-c2);"></i><i style="flex:${num(p.fleet)};background:var(--cap-c1);"></i></div>` +
       `<div class="ach" style="margin-top:8px;"><span><i class="sw" style="background:var(--cap-c3);"></i>${esc(L.psSolo)} <b class="num">${pct(p.solo)}%</b></span>` +
       `<span><i class="sw" style="background:var(--cap-c2);"></i>${esc(L.psSmall)} <b class="num">${pct(p.small)}%</b></span>` +
       `<span><i class="sw" style="background:var(--cap-c1);"></i>${esc(L.psFleet)} <b class="num">${pct(p.fleet)}%</b></span></div></div>` : "";
+  const cell = (v, label) => `<div><b class="num">${v}</b><span>${esc(label)}</span></div>`;
+  const nv = (v, f = (x) => fmtN(x)) => (v == null ? "–" : f(v));
+  const cells = [];
+  if (!w) { /* no intel at all: nothing to show */ }
+  else if (hasKills) {
+    cells.push(cell(nv(d.gangPct, (x) => Math.round(x) + "%"), L.mxGang), cell(nv(d.avgGang, (x) => Math.round(x)), L.mxAvg),
+      cell(nv(d.cynoDeaths), L.mxCyno), cell(nv(d.awox), L.mxAwox));
+  } else {
+    cells.push(cell(nv(d.baitCount), L.mxBait), cell(nv(d.cynoDeaths), L.mxCyno), cell(nv(d.awox), L.mxAwox),
+      cell(nv(d.gangPct, (x) => Math.round(x) + "%"), L.mxGang));
+  }
+  const mx = cells.length ? `<div class="mx">${cells.join("")}</div>` : "";
   const list = (arr, mkImg, go) => {
-    const mx = Math.max(1, ...arr.map((x) => num(x.count)));
+    const top = Math.max(1, ...arr.map((x) => num(x.count)));
     return arr.map((x) => `<div class="dr-r${go ? " go" : ""}"${go ? ` role="button" tabindex="0" data-pilot="${num(x.id)}" data-name="${esc(x.name)}"` : ""}>${mkImg(x)}<span>${esc(x.name)}</span>` +
-      `<span class="bar" style="width:90px;"><i style="width:${Math.round((num(x.count) / mx) * 100)}%;background:var(--cap-ink-3);"></i></span><b class="num">${num(x.count)}</b></div>`).join("");
+      `<span class="bar" style="width:90px;"><i style="width:${Math.round((num(x.count) / top) * 100)}%;background:var(--cap-ink-3);"></i></span><b class="num">${num(x.count)}</b></div>`).join("");
   };
-  const partners = (d.partners || []).length
-    ? `<div><span class="lab">${esc(L.fliesWith)}</span><div style="margin-top:6px;">${list(d.partners, (x) => `<img class="av" src="${IMG}/characters/${num(x.id)}/portrait?size=32" alt="" width="26" height="26" />`, true)}</div></div>` : "";
-  const ships = (d.ships || []).length
-    ? `<div><span class="lab">${esc(L.recentShips)}</span><div style="margin-top:6px;">${list(d.ships, (s) => `<img src="${IMG}/types/${num(s.id)}/icon?size=32" alt="" width="26" height="26" />`, false)}</div></div>` : "";
+  const sec = (label, arr, mkImg, go) => (arr || []).length
+    ? `<div><span class="lab">${esc(label)}</span><div style="margin-top:6px;">${list(arr, mkImg, go)}</div></div>` : "";
+  const kindImg = (x) => {
+    const seg = { alliance: "alliances", corporation: "corporations" }[x.kind];
+    if (seg) return `<img src="${IMG}/${seg}/${num(x.id)}/logo?size=32" alt="" width="26" height="26" />`;
+    if (x.kind === "character") return `<img class="av" src="${IMG}/characters/${num(x.id)}/portrait?size=32" alt="" width="26" height="26" />`;
+    return `<span style="width:26px;height:26px;display:block;"></span>`;
+  };
+  const shipImg = (s) => `<img src="${IMG}/types/${num(s.id)}/icon?size=32" alt="" width="26" height="26" />`;
+  const partnerImg = (x) => `<img class="av" src="${IMG}/characters/${num(x.id)}/portrait?size=32" alt="" width="26" height="26" />`;
+  const intelHtml = hasKills
+    ? w90 + style + mx + sec(L.fliesWith, d.partners, partnerImg, true) + sec(L.groupsFlown, d.groups, kindImg) +
+      sec(L.targetsPref, d.targets, kindImg) + sec(L.shipsUsed, d.ships, shipImg) + sec(L.shipsLost, d.shipsLost, shipImg)
+    : w90 + empty + sec(L.shipsLost, d.shipsLost, shipImg) + mx;
 
-  pilotCard.innerHTML =
-    `<div class="dr-h"><img class="dr-p" src="${IMG}/characters/${num(d.id)}/portrait?size=128" alt="" /><div class="dr-id"><span class="lab">${esc(L.dossier)}</span><h2>${esc(d.name)}</h2>` +
-      org("alliances", d.allianceId, d.allianceName) + org("corporations", d.corpId, d.corpName) +
-      (tags.length ? `<span class="dr-t">${tags.join("")}</span>` : "") + `</div>${closeBtn()}</div>` +
-    `<div class="dr-s">${stats}${style}${partners}${ships}</div>` +
-    `<div class="dr-f"><button class="btn" type="button" data-url="https://capsuleers.app/${SYS_LANG}/character/${num(d.id)}" title="${esc(L.titleOverview)}">${ic("ext", 14)}${esc(L.lblOverview)}</button>` +
-    `<button class="btn" type="button" data-url="https://eve-kill.com/character/${num(d.id)}" title="${esc(L.titlePvp)}">${ic("target", 14)}${esc(L.lblPvp)}</button></div>`;
+  // ── Kills and losses tab: fetched only when the user opens it, once per side ──
+  const feeds = {};   // side ("", "attacker", "victim") → { rows, seen, page, last, busy, error }
+  let side = "";
+  const feedOf = (s) => (feeds[s] ||= { rows: [], seen: new Set(), page: 0, last: false, busy: false, error: false });
+  const feedRow = (r) => {
+    const col = r.loss ? "var(--cap-crit)" : "var(--cap-ok)";
+    const who = r.who ? ` · ${esc(r.loss ? L.finalBlow : L.victimOf)} ${esc(r.who)}` : "";
+    const sec = r.sec != null ? `<span class="num">${esc(r.sec.toFixed(1))}</span>` : "";
+    return `<button type="button" class="fr" data-url="${esc(KB)}killmail/${num(r.id)}"><i class="rb" style="background:${col};"></i>` +
+      `<img src="${IMG}/types/${num(r.shipId)}/icon?size=64" alt="" width="34" height="34" />` +
+      `<span class="fn"><b>${esc(r.ship)} <span class="fk" style="color:${col};">${esc(r.loss ? L.fLoss : L.fKill)}</span></b>` +
+      `<span class="sub">${esc(r.system)} ${sec}${r.region ? ` · ${esc(r.region)}` : ""}${who}</span></span>` +
+      `<span class="fv"><b class="num">${esc(fmtIskShort(r.value))}</b><span class="mut">${esc(fmtDay(r.time))}</span></span></button>`;
+  };
+  const paintFeed = () => {
+    const f = feedOf(side);
+    const chip = (s, t) => `<button class="chip${side === s ? " on" : ""}" type="button" data-side="${s}" aria-pressed="${side === s}">${esc(t)}</button>`;
+    let main;
+    if (f.rows.length) main = `<div>${f.rows.map(feedRow).join("")}</div>`;
+    else if (f.busy) main = `<div class="dr-msg">${esc(L.feedLoading)}</div>`;
+    else if (f.error) main = `<div class="dr-msg">⚠ ${esc(L.feedError)}</div>`;
+    else main = `<div class="dr-msg">${esc(L.feedEmpty)}</div>`;
+    let foot = "";
+    if (f.busy && f.rows.length) foot = `<span class="mut" style="align-self:center;font-size:12px;">${esc(L.feedLoading)}</span>`;
+    else if (f.error) foot = `<button class="btn s" type="button" data-retry style="align-self:center;">${ic("refresh", 13)}${esc(L.retry)}</button>`;
+    else if (f.rows.length && !f.last) foot = `<button class="btn s" type="button" data-more style="align-self:center;">${ic("down", 13)}${esc(L.loadMore)}</button>`;
+    const top = body.scrollTop;
+    body.innerHTML = `<div class="fch">${chip("", L.chipAll)}${chip("attacker", L.chipKills)}${chip("victim", L.chipLosses)}` +
+      `<span class="mut" style="margin-left:auto;font-size:12px;">${esc(L.feedSource)}</span></div>${main}${foot}`;
+    body.scrollTop = top;
+  };
+  async function loadFeed() {
+    const s = side, f = feedOf(s);
+    if (f.busy || f.last) return;
+    f.busy = true; f.error = false; paintFeed();
+    let res;
+    try { res = await capsuleers.local.feed({ id: d.id, page: f.page + 1, side: s }); } catch { res = null; }
+    f.busy = false;
+    if (seq !== pilotSeq) return;   // another pilot (or a close) in the meantime
+    if (!res || res.error || !Array.isArray(res.rows)) f.error = true;
+    else {
+      f.page++;
+      const fresh = res.rows.filter((r) => !f.seen.has(r.id));
+      for (const r of fresh) { f.seen.add(r.id); f.rows.push(r); }
+      // The site does not flag the last page: a short page or one with nothing new ends the list.
+      if (res.last || !fresh.length) f.last = true;
+    }
+    if (tab === "feed" && side === s) paintFeed();
+  }
+
+  const head = `<div class="dr-h"><img class="dr-p" src="${IMG}/characters/${num(d.id)}/portrait?size=128" alt="" /><div class="dr-id"><span class="lab">${esc(L.dossier)}</span><h2>${esc(d.name)}</h2>` +
+    org("alliances", d.allianceId, d.allianceName) + org("corporations", d.corpId, d.corpName) +
+    (tags.length ? `<span class="dr-t">${tags.join("")}</span>` : "") + `</div>${closeBtn()}</div>`;
+  const tabs = `<div class="dts" role="tablist" aria-label="${esc(L.dossier)}">` +
+    `<button class="dt on" type="button" role="tab" id="dr-tab-intel" data-tab="intel" aria-selected="true" aria-controls="dr-body" tabindex="0">${esc(L.tabIntel)}</button>` +
+    `<button class="dt" type="button" role="tab" id="dr-tab-feed" data-tab="feed" aria-selected="false" aria-controls="dr-body" tabindex="-1">${esc(L.tabFeed)}</button></div>`;
+  const foot = `<div class="dr-f"><button class="btn" type="button" data-url="https://capsuleers.app/${SYS_LANG}/character/${num(d.id)}" title="${esc(L.titleOverview)}">${ic("ext", 14)}${esc(L.lblOverview)}</button>` +
+    `<button class="btn" type="button" data-url="${esc(KB)}char/${num(d.id)}" title="${esc(L.titleKb)}">${ic("target", 14)}${esc(L.lblKb)}</button></div>`;
+  pilotCard.innerHTML = head + life + tabs + `<div class="dr-s" id="dr-body" role="tabpanel" aria-labelledby="dr-tab-intel"></div>` + foot;
+  const body = pilotCard.querySelector("#dr-body");
+  let tab = "intel";
+  const showTab = (t, focus) => {
+    tab = t;
+    for (const b of pilotCard.querySelectorAll("[data-tab]")) {
+      const on = b.dataset.tab === t;
+      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    }
+    body.setAttribute("aria-labelledby", `dr-tab-${t}`);
+    body.style.gap = t === "feed" ? "10px" : "";
+    body.scrollTop = 0;
+    if (t === "intel") body.innerHTML = intelHtml;
+    else { paintFeed(); if (!feedOf(side).rows.length && !feedOf(side).busy && !feedOf(side).error) loadFeed(); }
+  };
+  body.innerHTML = intelHtml;
 
   pilotCard.querySelector("[data-close]").addEventListener("click", closePilot);
-  // Opens external links in the system browser (overview on capsuleers.app, PvP on eve-kill.com).
-  for (const a of pilotCard.querySelectorAll("[data-url]")) {
-    a.addEventListener("click", () => { const u = safeUrl(a.dataset.url); if (u) window.open(u, "_blank"); });
-  }
-  // Click on a partner → opens their detail (drill-down).
-  for (const c of pilotCard.querySelectorAll("[data-pilot]")) {
-    const go = () => openPilot({ id: Number(c.dataset.pilot), name: c.dataset.name });
-    c.addEventListener("click", go);
-    c.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
-  }
+  // Tabs: click and arrow keys (roving tabindex).
+  const tabBtns = [...pilotCard.querySelectorAll("[data-tab]")];
+  tabBtns.forEach((b, i) => {
+    b.addEventListener("click", () => showTab(b.dataset.tab));
+    b.addEventListener("keydown", (e) => {
+      const to = e.key === "ArrowRight" ? (i + 1) % tabBtns.length : e.key === "ArrowLeft" ? (i + tabBtns.length - 1) % tabBtns.length
+        : e.key === "Home" ? 0 : e.key === "End" ? tabBtns.length - 1 : -1;
+      if (to < 0) return;
+      e.preventDefault(); showTab(tabBtns[to].dataset.tab, true);
+    });
+  });
+  // External links open in the system browser (profile on capsuleers.app, killboard and killmails on kb.capsuleers.app).
+  const openUrl = (el) => { const u = safeUrl(el.dataset.url); if (u) window.open(u, "_blank"); };
+  for (const a of pilotCard.querySelectorAll(".dr-f [data-url]")) a.addEventListener("click", () => openUrl(a));
+  // The body is repainted on every tab / chip change: delegate its clicks.
+  const act = (e) => {
+    const t = e.target.closest("[data-url],[data-pilot],[data-side],[data-more],[data-retry]");
+    if (!t || !body.contains(t)) return;
+    if (t.dataset.url) openUrl(t);
+    else if (t.dataset.pilot) openPilot({ id: Number(t.dataset.pilot), name: t.dataset.name });   // partner drill-down
+    else if (t.dataset.side !== undefined) { side = t.dataset.side; paintFeed(); const f = feedOf(side); if (!f.rows.length && !f.busy && !f.error) loadFeed(); }
+    else loadFeed();
+  };
+  body.addEventListener("click", act);
+  body.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-pilot]")) { e.preventDefault(); act(e); }
+  });
 }
-
 
 
 // Copy button on fit blockquotes (delegated: blocks are injected via innerHTML).

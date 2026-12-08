@@ -12,6 +12,9 @@ import { USER_AGENT as UA } from "./user-agent.mjs";
 import { loadBundledDataset } from "eve-fit-engine/node";
 import * as site from "./capsuleers-api.mjs";
 
+const n0 = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const numOrNull = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
 // eve-kill REST: fallback only, used when the site does not answer (error / timeout / 5xx),
 // never on an empty site result.
 async function get(pathQ) {
@@ -288,7 +291,7 @@ async function pilotData(id) {
   ]);
   stats ||= st.status === "fulfilled" ? st.value : null;
   intel ||= it.status === "fulfilled" ? it.value : null;
-  return { stats, intel, fromSite };
+  return { stats, intel, s90: pi?.stats || null, fromSite };
 }
 
 // The rich pilot card (portrait + stats + playstyle bars + ship/wingmate chips),
@@ -718,8 +721,12 @@ export async function characterDetail({ id, name } = {}) {
   const [pd, aff] = await Promise.allSettled([pilotData(id), affiliation(id)]);
   const stats = pd.status === "fulfilled" ? pd.value.stats : null;
   const intel = pd.status === "fulfilled" ? pd.value.intel : null;
+  const s90 = pd.status === "fulfilled" ? pd.value.s90 : null;
   const { corp = null, alliance = null } = aff.status === "fulfilled" ? aff.value : {};
   const ps = intel?.playstyle || {};
+  const kind = (k) => (k === "corporation" || k === "alliance" || k === "character" ? k : "");
+  const rowsOf = (a, n = 10, withKind = false) => (Array.isArray(a) ? a : []).slice(0, n)
+    .map((x) => ({ id: n0(x.id), name: String(x.name ?? ""), count: n0(x.count), ...(withKind ? { kind: kind(x.kind) } : {}) }));
   return {
     id,
     name: name || `#${id}`,
@@ -741,7 +748,48 @@ export async function characterDetail({ id, name } = {}) {
     is_logi: !!intel?.is_logi,
     fc: intel?.fc?.likelihood && intel.fc.likelihood !== "None" ? intel.fc.likelihood : "",
     bait: intel?.bait && intel.bait !== "None" ? intel.bait : "",
-    partners: (intel?.fleet_partners || []).slice(0, 10).map((p) => ({ id: p.id, name: p.name, count: p.count })),
-    ships: (intel?.ships_flown || []).slice(0, 6).map((s) => ({ id: s.id, name: s.name, count: s.count })),
+    // Last 90 days (the site's own archive): null when the site has no intel for the pilot.
+    w90: s90 ? { kills: numOrNull(s90.total_kills), losses: numOrNull(s90.total_losses) } : null,
+    gangPct: numOrNull(s90?.gang_probability),
+    avgGang: numOrNull(s90?.average_gang_size),
+    cynoDeaths: numOrNull(intel?.cyno_deaths),
+    awox: numOrNull(intel?.awox_kills),
+    baitCount: numOrNull(intel?.bait_count),
+    partners: rowsOf(intel?.fleet_partners),
+    groups: rowsOf(intel?.groups_flown_with, 6, true),
+    targets: rowsOf(intel?.targets, 6, true),
+    ships: rowsOf(intel?.ships_flown, 6),
+    shipsLost: rowsOf(intel?.ships_lost, 6),
   };
+}
+
+const PAGE_SIZE = 25;
+const hullOf = (o) => ({ shipId: n0(o?.ship_type_id), ship: String(o?.ship_name ?? "") });
+/**
+ * One page of a pilot's kills and losses (lifetime, the site pages through eve-kills).
+ * side: "attacker" | "victim" | omitted (both). Rows are normalised for the renderer;
+ * null when the site does not answer. `last` is true when the page is shorter than a
+ * full one (the site does not flag the final page reliably).
+ */
+export async function pilotFeed({ id, page, side } = {}) {
+  const cid = Number(id), pg = Math.max(1, Math.floor(Number(page)) || 1);
+  if (!Number.isInteger(cid) || cid <= 0) return null;
+  const filter = { character_ids: [cid], limit: PAGE_SIZE, page: pg, ...(side === "attacker" || side === "victim" ? { side } : {}) };
+  const raw = await site.killboardSearch(filter);
+  if (!raw) return null;
+  const rows = raw.map((r) => {
+    const loss = Number(r.victim?.character_id) === cid;
+    const fb = r.final_blow || {};
+    return {
+      id: n0(r.killmail_id),
+      time: String(r.kill_time ?? ""),
+      loss,
+      ...hullOf(r.victim),
+      system: String(r.system_name ?? ""), region: String(r.region_name ?? ""), sec: numOrNull(r.security),
+      value: numOrNull(r.total_value),
+      // Kill → the victim; loss → the final blow (a pilot, or the NPC hull when there is no character).
+      who: loss ? String(fb.character_name || fb.ship_name || "") : String(r.victim?.character_name || r.victim?.ship_name || ""),
+    };
+  }).filter((r) => r.id > 0);
+  return { rows, last: raw.length < PAGE_SIZE };
 }
