@@ -64,6 +64,8 @@ contextBridge.exposeInMainWorld("capsuleers", {
     scan: () => ipcRenderer.send("local:scan"),
     confirm: () => ipcRenderer.send("local:confirm"),
     detail: (who) => ipcRenderer.invoke("local:detail", who),
+    // One page of a pilot's kills and losses → { rows, last } or { error }.
+    feed: (q) => ipcRenderer.invoke("local:feed", q),
     // Share the last resolved Local intel → returns { id, url, expiresAt, pilotCount, copied } or { error }.
     share: () => ipcRenderer.invoke("local:share"),
     history: {
