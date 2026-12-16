@@ -2,20 +2,20 @@
   "schemaVersion": 1,
   "_note": "Bundled manifest for the FIXED on-demand assets: the RAG index (hosted on the GitHub release index-<version>) and the embedding model (bge-m3). size in bytes, sha256 authoritative. Chat models are NOT here \u2014 they live in the updatable models-catalog.json (size/SHA256 resolved live from HuggingFace).",
   "index": {
-    "version": "2026.12.14",
+    "version": "2026.12.16",
     "embedModel": "bge-m3",
     "dim": 1024,
-    "baseUrl": "https://github.com/capsuleers-app/capsuleers.ia/releases/download/index-2026.12.14",
+    "baseUrl": "https://github.com/capsuleers-app/capsuleers.ia/releases/download/index-2026.12.16",
     "files": [
       {
         "name": "index.vec",
-        "size": 362864640,
-        "sha256": "eb0b0be83770db9c2f1bc6ca3d3ac260716ea0d651d87f897aafe37cdf456213"
+        "size": 362930176,
+        "sha256": "f9fdcf3594ca05d04a8aa0b790abe8e4a92534c75aca28d7407befa59b6d9ab5"
       },
       {
         "name": "index.meta.jsonl",
-        "size": 61512191,
-        "sha256": "4743c333cac964e4268903ee56207e0476a898cc4b2159ce2e7ce48059ce96be"
+        "size": 61528850,
+        "sha256": "92239c5d9bab99e403ec36c05e14d14fe0282da148313264b6fc7e41a04134a2"
       },
       {
         "name": "names_index.json",
