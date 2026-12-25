@@ -44,5 +44,5 @@ Flusso completo: `RUNNING.md`; rilascio app/indice: `RELEASING.md`.
 | ingestion | docs/claude/ingestion.md | tocchi `ingestion/`, `ops/`, manifest asset, fonti e licenze |
 | sicurezza | docs/claude/security.md | tocchi renderer, preload, CSP, fuses, IPC, rete |
 | storico | docs/architecture.md | solo per la storia: design precedente, NON il runtime attuale |
-| rapporti tra repo | ../docs/claude/cross-repo.md | tocchi API v1, `/api/articles`, eve-fit-engine |
+| rapporti tra repo | ../docs/claude/cross-repo.md | tocchi API v1, `/api/v1/articles`, eve-fit-engine |
 | marchio | ../docs/claude/brand.md | tocchi icone o `docs/brand/` |
