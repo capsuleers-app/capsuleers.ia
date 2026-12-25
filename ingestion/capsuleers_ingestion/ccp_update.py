@@ -53,7 +53,7 @@ def save_state(state: dict) -> None:
 def _plan(prov: Provider, old: dict, force: bool) -> tuple[list[Item], list[Item], list[str]]:
     """(current items, changed items, removed item keys) for one provider."""
     items = prov.list()
-    changed = [it for it in items if force or old.get(it.key, {}).get("stamp") != it.stamp]
+    changed = [it for it in items if force or not prov.same(old.get(it.key, {}).get("stamp"), it.stamp)]
     current = {it.key for it in items}
     return items, changed, [k for k in old if k not in current]
 

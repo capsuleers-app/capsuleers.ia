@@ -126,7 +126,7 @@ async function recentKills(type, id, kind, limit = 6) {
 // one request, and it returns EVERY category a name matches — which is what the
 // "which one did you mean?" disambiguation needs. eve-kill's fuzzy search is kept
 // as the fallback for what ESI cannot do: tickers ("vigaz") and partial names, now
-// answered by the site's /api/killboard/suggest. Hits keep the old shape ({ id:"corporation_123", name, ticker }) so callers
+// answered by the site's /api/v1/entities/search. Hits keep the old shape ({ id:"corporation_123", name, ticker }) so callers
 // (esi.mjs too) are unchanged.
 async function esiIds(names) {
   const uniq = [...new Map(names.map((n) => [n.trim().toLowerCase(), n.trim()])).values()].filter(Boolean);
