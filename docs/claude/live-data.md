@@ -7,15 +7,13 @@ Leggi se tocchi i moduli di `desktop/src/` che chiamano servizi esterni (prices,
 - [`prices.mjs`](../../desktop/src/prices.mjs) — EVE Ref reference prices (`priceByName`, `isKnownType`).
 - [`capsuleers-api.mjs`](../../desktop/src/capsuleers-api.mjs) — **capsuleers.app is the killboard/intel
   backend**, through the site's **public API v1** (`/api/v1/…`, contract in the site's
-  `shared/api-v1.ts`: stable paths and shapes, rate-limited per IP and class, 404 "no such entity" kept
-  apart from 503 "upstream unwell"). This is the only file that knows the routes. **Deploy order does not
-  matter**: every v1 response carries `X-Capsuleers-Api`, and a response without it means the site in
-  production predates v1 — the call is retried on the legacy route serving the same data and the verdict
-  is remembered (`apiFamily()`). Every call returns `null` on any failure: no data for that part (intel/kills/battles no longer fall back to eve-kill; only the MCP analytics still call it). Measured: a 62-name Local takes **0.9-1.7 s via the site (30 s on the old per-pilot path)**
+  `frontend/src/lib/core/api-v1.ts`: stable paths and shapes, rate-limited per IP and class, 404 "no such entity" kept
+  apart from 503 "upstream unwell"). This is the only file that knows the routes, and it uses **only
+  `/api/v1`** (no fallback to the site's internal routes; the two share endpoints are in `intel.mjs`). Every call returns `null` on any failure: no data for that part (intel/kills/battles no longer fall back to eve-kill; only the MCP analytics still call it). Measured: a 62-name Local takes **0.9-1.7 s via the site (30 s on the old per-pilot path)**
   (one scan request instead of ~3 per pilot). `node desktop/tools/verify-intel-backend.mjs` checks it live
-  (read-only, including the site's live WebSocket).
+  (read-only).
 - [`intel.mjs`](../../desktop/src/intel.mjs) — pilot/corp/alliance intel. Names → ids via **ESI
-  `/universe/ids`** (L1, exact, every matching category = the disambiguation), with the site's `/api/killboard/suggest` (`site.suggestEntities`)
+  `/universe/ids`** (L1, exact, every matching category = the disambiguation), with the site's `/api/v1/entities/search` (`site.suggestEntities`)
   merged in for ticker-like queries (≤5 chars, no space: "CONDI" is a pilot's name AND an alliance
   ticker, and ESI cannot search tickers) and as the fallback for partial names. Pilot: lifetime totals
   from the site's `profile` (eve-kill behind the site's cache) + 90-day intel from its archive; the pilot

@@ -104,6 +104,10 @@ class Provider:
     def list(self) -> list[Item]:
         raise NotImplementedError
 
+    def same(self, old: str | None, new: str) -> bool:
+        """Is the saved stamp still the current version? (None = never indexed.)"""
+        return old == new
+
     def documents(self, item: Item) -> list[Document]:
         raise NotImplementedError
 

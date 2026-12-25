@@ -45,7 +45,7 @@ class Config:
         "EVE_CONTENTFUL_TOKEN", "BSl3tP6oZ_X_T7kAwXhGF_UB30oG4Hvt03lxol2ENB4")
 
     # capsuleers.app — the project's own site. Its community articles are read from
-    # the same public endpoint the site's article list uses (no auth).
+    # the public API v1 (/api/v1/articles, no auth).
     capsuleers_site: str = os.getenv("CAPSULEERS_SITE", "https://capsuleers.app")
 
 

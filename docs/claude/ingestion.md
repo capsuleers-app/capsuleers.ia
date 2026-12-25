@@ -43,8 +43,8 @@ SDE-only swap, which would drop wiki/missions):
   `academy` (EVE Academy pages, same Contentful space) and `devdocs` (only `docs/guides/**` of
   `esi/esi-docs` — formulae, security rounding, fitting formats, PI, SKINR; not the ESI/SSO docs).
   The same registry also holds `articles` ([`capsuleers_app/articles.py`](../../ingestion/capsuleers_ingestion/capsuleers_app/articles.py)):
-  capsuleers.app's community articles from the site's public `/api/articles` (bodies + `updated_at`
-  in the listing), EN and IT both indexed with their localised URLs, `source=capsuleers_articles`
+  capsuleers.app's community articles from the site's public API `/api/v1/articles` (`updated_at` in the
+  listing, body from `/{slug}` per language, paced under 240 reads/min), EN and IT both indexed with their localised URLs, `source=capsuleers_articles`
   → **L3, dated** (no retrieval nudge) like CCP news. Being in the registry is what makes
   `ccp_update` / `run --ccp` — and so `rag-check`/`rag-publish` — pick it up with no extra wiring;
   the tier comes from `source`, not from the registry.
@@ -53,7 +53,8 @@ SDE-only swap, which would drop wiki/missions):
   fetched. `ccp_state.json` keeps the Document ids PER ITEM, because an item becomes many Documents
   and their count changes as it grows (patch notes are edited at every hotfix). After a full rebuild,
   `--seed-from-dump` rebuilds that state from the dump (each Document carries `ccp_provider`,
-  `ccp_item`, `ccp_stamp`). Offline tests: `ingestion/tests/test_ccp.py`.
+  `ccp_item`, `ccp_stamp`). Stamps are compared through `Provider.same()` (articles ignore the
+  milliseconds written before API v1). Offline tests: `ingestion/tests/test_ccp.py`.
   **Every item is cut at its h2/h3 into ~700-char Documents** (`PIECE` in `ccp/common.py`), title =
   item (+ DATE for news) + section path without repeated segments, no header line. Measured, not tuned
   by eye: a patch-note section is a list of unrelated changes, and on the 19.11 "Ecosystem" section
