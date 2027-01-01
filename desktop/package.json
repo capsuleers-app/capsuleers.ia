@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "eve-fit-engine": "^0.2.42",
+    "eve-fit-engine": "^0.2.43",
     "node-llama-cpp": "^3.22.5"
   },
   "devDependencies": {
